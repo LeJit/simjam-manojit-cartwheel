@@ -1,7 +1,8 @@
-# Release checklist — pending user review
+# Release checklist — v0.0.2
 
-Nothing in this local preparation registers or publishes a module, uploads
-assets, pushes Git commits, creates a submission issue or changes a live machine.
+Version 0.0.1 was published and deployed. The sensor/rotation update uses module
+version 0.0.2 and reuses asset package 0.0.1. Release and deployment require user
+authorization; setup/build/tests themselves perform no external writes.
 
 ## Review before public release
 1. Inspect source changes, README, meta.json and both archive inventories.
@@ -21,19 +22,16 @@ new API keys automatically or place them in this public repository.
 Confirm module name availability, organization permissions and unused version
 numbers before running the following proposed commands from the checkout:
 ```sh
-viam module create --name simjam-manojit-cartwheel --public-namespace hackathons
 viam module update
-viam module upload --version 0.0.1 --platform darwin/arm64 --upload dist/archive.tar.gz
+viam module upload --version 0.0.2 --platform darwin/arm64 --upload dist/archive.tar.gz
 ```
 
 Check the installed CLI's help before execution. Skip registration if the module
 already exists with the intended owner; never overwrite another team's module.
-The local manifest's visibility is public, but no remote registry object has
-been created by this work.
+The registry object already exists; do not recreate it or overwrite a used version.
 
-Upload `dist/simjam-assets-0.0.1.tar.gz` as a versioned `archive` package through
-the approved Viam package upload flow. Use the returned real package identifier
-to replace `REPLACE_WITH_ORG_ID` in the machine config. The package-root reference
+Reuse the existing `6d6c7293-bc67-43e4-9c8b-31c76aac27d3/simjam-manojit-cartwheel-assets`
+archive version 0.0.1; do not upload another copy. The package-root reference
 is `${packages.archive.simjam-assets}`; Viam resolves this to the downloaded root.
 Pin both module and package versions, not latest.
 

@@ -9,16 +9,24 @@ from typing import Any, ClassVar, TypeVar, cast
 
 from viam.components.camera import Camera
 from viam.components.generic import Generic
+from viam.components.movement_sensor import MovementSensor
 from viam.errors import NotSupportedError
 from viam.media.video import CameraMimeType, NamedImage
 from viam.module.module import Module
 from viam.proto.app.robot import ComponentConfig
-from viam.proto.common import ResourceName, ResponseMetadata
+from viam.proto.common import (
+    GeoPoint,
+    Orientation,
+    ResourceName,
+    ResponseMetadata,
+    Vector3,
+)
 from viam.resource.base import ResourceBase
 from viam.resource.registry import Registry, ResourceCreatorRegistration
 from viam.resource.types import Model, ModelFamily
 from viam.services.generic import Generic as GenericService
-from viam.utils import ValueTypes
+from viam.spatialmath import Quaternion
+from viam.utils import SensorReading, ValueTypes
 
 from replay.runtime import SimulationRuntime
 
@@ -143,6 +151,121 @@ class SceneCamera(Camera):
         )
 
 
+class PelvisIMU(MovementSensor):
+    MODEL: ClassVar[Model] = Model(FAMILY, "imu")
+
+    def __init__(self, name: str, world: str) -> None:
+        super().__init__(name)
+        self.world = world
+
+    @classmethod
+    def new(
+        cls, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]
+    ) -> "PelvisIMU":
+        world = simulation_name(config)
+        runtime_for(world)
+        return cls(config.name, world)
+
+    async def snapshot(self, timeout: float | None) -> dict[str, ValueTypes]:
+        return await wait_for(runtime_for(self.world).command("imu", {}), timeout)
+
+    async def get_orientation(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> Orientation:
+        q = cast(list[float], (await self.snapshot(timeout))["orientation_wxyz"])
+        # Viam Orientation is its orientation-vector representation, not an
+        # axis-angle quaternion vector. The SDK bridge converts theta to degrees.
+        return Quaternion(q[0], q[1], q[2], q[3]).to_orientation_vector().to_proto()
+
+    async def get_angular_velocity(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> Vector3:
+        velocity = cast(
+            list[float], (await self.snapshot(timeout))["angular_velocity_deg_s"]
+        )
+        return Vector3(x=velocity[0], y=velocity[1], z=velocity[2])
+
+    async def get_properties(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> MovementSensor.Properties:
+        return MovementSensor.Properties(
+            orientation_supported=True,
+            angular_velocity_supported=True,
+            linear_acceleration_supported=False,
+            position_supported=False,
+            compass_heading_supported=False,
+            linear_velocity_supported=False,
+        )
+
+    async def get_readings(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> Mapping[str, SensorReading]:
+        return await self.snapshot(timeout)
+
+    async def get_position(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> tuple[GeoPoint, float]:
+        raise NotSupportedError("GPS position is not modeled")
+
+    async def get_linear_velocity(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> Vector3:
+        raise NotSupportedError("Only orientation and angular velocity are supported")
+
+    async def get_linear_acceleration(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> Vector3:
+        raise NotSupportedError("Physical accelerometer specific force is not modeled")
+
+    async def get_compass_heading(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> float:
+        raise NotSupportedError("Magnetic compass heading is not modeled")
+
+    async def get_accuracy(
+        self,
+        *,
+        extra: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> MovementSensor.Accuracy:
+        raise NotSupportedError(
+            "Replay state has no hardware-calibrated sensor accuracy"
+        )
+
+
 class SimJamTest(GenericService):
     MODEL: ClassVar[Model] = Model(FAMILY, "simjam-test")
 
@@ -175,12 +298,17 @@ class SimJamTest(GenericService):
         if action == "reset":
             await wait_for(runtime.command("reset", {}), timeout)
             return {"reset": True}
-        if action != "run":
-            raise ValueError("Use reset, run, status, list_clips or select_clip")
+        if action not in ("run", "test_rotation"):
+            raise ValueError(
+                "Use reset, run, test_rotation, status, list_clips or select_clip"
+            )
         if self.run_lock.locked():
             raise ValueError("A replay test is already running")
         async with self.run_lock:
-            started = await wait_for(runtime.command("run", command), timeout)
+            arguments = dict(command)
+            if action == "test_rotation":
+                arguments["require_rotation"] = True
+            started = await wait_for(runtime.command("run", arguments), timeout)
             generation = started["generation"]
 
             async def poll() -> dict[str, ValueTypes]:
@@ -213,6 +341,11 @@ def register_models() -> None:
         Camera.API,
         SceneCamera.MODEL,
         ResourceCreatorRegistration(SceneCamera.new, dependency_config),
+    )
+    Registry.register_resource_creator(
+        MovementSensor.API,
+        PelvisIMU.MODEL,
+        ResourceCreatorRegistration(PelvisIMU.new, dependency_config),
     )
     Registry.register_resource_creator(
         GenericService.API,

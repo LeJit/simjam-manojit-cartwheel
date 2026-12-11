@@ -23,6 +23,12 @@
       "model": "hackathons:simjam-manojit-cartwheel:camera",
       "markdown_link": "README.md",
       "short_description": "Shows the selected G1 replay as live RGB images."
+    },
+    {
+      "api": "rdk:component:movement_sensor",
+      "model": "hackathons:simjam-manojit-cartwheel:imu",
+      "markdown_link": "README.md",
+      "short_description": "Pelvis orientation and angular velocity from kinematic MuJoCo state."
     }
   ],
   "entrypoint": "dist/main",

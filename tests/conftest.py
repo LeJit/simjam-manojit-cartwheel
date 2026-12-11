@@ -8,7 +8,7 @@ import pytest
 from replay.assets import AssetStore, sha256
 
 XML = """<mujoco><compiler angle="radian"/><option/><asset/><worldbody>
-<body pos="0 0 1"><freejoint/><geom size=".1"/><body>
+<body name="pelvis" pos="0 0 1"><freejoint/><geom size=".1"/><body>
 <joint name="joint" range="-1 1" limited="true"/><geom size=".05"/>
 </body></body></worldbody></mujoco>"""
 

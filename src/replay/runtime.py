@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import cast
 
 import mujoco
+import numpy as np
 from PIL import Image, ImageDraw
 from viam.utils import ValueTypes
 
 from replay.assets import AssetStore
 from replay.core import Playback
+from replay.rotation import RotationMonitor
 
 
 def camera() -> mujoco.MjvCamera:
@@ -39,6 +41,10 @@ class PlaybackSession:
         self.loop_count = 0
         self.last_run: dict[str, ValueTypes] = self.not_run()
         self.run_started_at = 0.0
+        self.rotation: RotationMonitor | None = None
+        self.rotation_data: mujoco.MjData | None = None
+        self.next_rotation_sample = 0
+        self.require_rotation = False
 
     @staticmethod
     def not_run() -> dict[str, ValueTypes]:
@@ -64,15 +70,24 @@ class PlaybackSession:
         else:
             self.engine.advance(elapsed)
         self.updated_at = now
+        if self.last_run["state"] == "running":
+            self.sample_rotation()
         if (
             self.last_run["state"] == "running"
             and self.engine.time >= self.engine.duration
         ):
+            rotation = self.rotation.report() if self.rotation is not None else {}
+            rotation_passed = bool(rotation.get("passed", False))
             self.last_run = {
                 "state": "completed",
-                "passed": True,
+                "passed": rotation_passed if self.require_rotation else True,
+                "test_kind": "rotation" if self.require_rotation else "replay",
+                "rotation_verified": rotation_passed,
                 "clip": self.engine.clip,
-                "summary": "Kinematic G1 replay completed; dynamic execution is not validated.",
+                "summary": (
+                    f"Replay complete; {rotation.get('axis', 'pitch')} rotation criterion "
+                    f"{'met' if rotation_passed else 'not met'}. Landing/dynamics not validated."
+                ),
                 "mode": "kinematic_reference_replay",
                 "physics_validated": False,
                 "metrics": {
@@ -81,6 +96,7 @@ class PlaybackSession:
                     "frames": len(self.engine.qpos),
                     "landmark_rmse_m": self.engine.metadata["landmark_rmse_m"],
                     "reference_valid": True,
+                    "rotation": rotation,
                 },
             }
 
@@ -111,16 +127,27 @@ class PlaybackSession:
             return self.status()
         if name == "result":
             return dict(self.last_run)
+        if name == "imu":
+            return self.imu()
         if name in ("reset", "stop", "load"):
             self.looping = False
             self.loop_count = 0
             self.engine.reset()
             self.generation += 1
             self.last_run = self.not_run()
+            self.rotation = None
+            self.rotation_data = None
             return {"reset": True, **self.status()}
         if name == "run":
             if self.last_run["state"] == "running":
                 raise ValueError("A replay test is already running")
+            axis = arguments.get("rotation_axis", "pitch")
+            require = arguments.get("require_rotation", False)
+            if not isinstance(axis, str) or not isinstance(require, bool):
+                raise ValueError(
+                    "rotation_axis must be a string and require_rotation a boolean"
+                )
+            monitor = RotationMonitor(axis)
             if "clip" in arguments:
                 self.select_clip(arguments["clip"])
             self.looping = False
@@ -137,6 +164,11 @@ class PlaybackSession:
                 "mode": "kinematic_reference_replay",
                 "physics_validated": False,
             }
+            self.rotation = monitor
+            self.rotation_data = mujoco.MjData(self.engine.model)
+            self.next_rotation_sample = 0
+            self.require_rotation = require
+            self.sample_rotation()
         elif name == "play":
             loop = arguments.get("loop", False)
             if not isinstance(loop, bool):
@@ -192,6 +224,58 @@ class PlaybackSession:
         self.looping, self.loop_count = False, 0
         self.generation += 1
         self.last_run = self.not_run()
+        self.rotation = None
+        self.rotation_data = None
+
+    def imu(self) -> dict[str, ValueTypes]:
+        body = self.engine.model.body("pelvis").id
+        velocity = np.zeros(6)
+        mujoco.mj_objectVelocity(
+            self.engine.model,
+            self.engine.data,
+            mujoco.mjtObj.mjOBJ_BODY,
+            body,
+            velocity,
+            1,
+        )
+        return {
+            "orientation_wxyz": self.engine.data.xquat[body].tolist(),
+            "angular_velocity_deg_s": np.rad2deg(velocity[:3]).tolist(),
+            "orientation_frame": "world",
+            "angular_velocity_frame": "pelvis",
+            "sample_time_seconds": float(self.engine.data.time),
+            "sample_source": "kinematic_replay",
+            "physics_validated": False,
+        }
+
+    def sample_rotation(self) -> None:
+        if self.rotation is None or self.rotation_data is None:
+            return
+        body = self.engine.model.body("pelvis").id
+        end = int(
+            np.searchsorted(self.engine.timestamps, self.engine.time, side="right")
+        )
+        while self.next_rotation_sample < end:
+            index = self.next_rotation_sample
+            data = self.rotation_data
+            data.qpos[:] = self.engine.qpos[index]
+            data.qvel[:] = self.engine.qvel[index]
+            mujoco.mj_forward(self.engine.model, data)
+            velocity = np.zeros(6)
+            mujoco.mj_objectVelocity(
+                self.engine.model,
+                data,
+                mujoco.mjtObj.mjOBJ_BODY,
+                body,
+                velocity,
+                1,
+            )
+            self.rotation.observe(
+                data.xquat[body],
+                float(self.engine.timestamps[index]),
+                float(np.linalg.norm(velocity[:3])),
+            )
+            self.next_rotation_sample += 1
 
     def capture(self) -> tuple[bytes, datetime]:
         self.tick()

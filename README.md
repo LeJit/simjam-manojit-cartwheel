@@ -1,139 +1,163 @@
 # Choreorobotics: Cartwheel → Unitree G1
 
-**Local review build: no registry module/assets have been published yet.**
+**Viam module `0.0.2` for `darwin/arm64`; asset package `0.0.1`.**
 
 Human motion captured/authored with Cartwheel is retargeted onto a Unitree G1 and
-replayed in MuJoCo. A live RGB camera shows the robot, and a repeatable test service
-selects and runs either prepared choreography clip.
+replayed in MuJoCo. A live RGB camera and simulated pelvis IMU expose the motion;
+a test service runs either prepared clip and can check a declared rotation goal.
 
 This is **kinematic reference replay, not dynamically validated robot control**.
-A passing run means the finite, joint-limited reference completed playback—not
-that a physical G1 could balance or execute the motion.
+Neither a completed replay nor a rotation test proves balance or a safe landing.
+All results retain `physics_validated: false`.
 
-- Simulator: MuJoCo on an Apple Silicon Mac.
-- Proposed module: `hackathons:simjam-manojit-cartwheel`.
-- Team: Manojit Nandi.
+- Module: [hackathons:simjam-manojit-cartwheel](https://app.viam.com/module/hackathons/simjam-manojit-cartwheel)
 - Source: https://github.com/LeJit/simjam-manojit-cartwheel
-- Recording: capture from `scene-cam`; no public recording is included yet.
+- Team: Manojit Nandi
+- Simulator/platform: MuJoCo on Apple Silicon macOS; no Linux/Intel support claimed.
+- Submission machine: `manojit-cartwheel`, in `hackathons / Sim Jam`.
 
-## Local review setup
-Tested tools: Pixi 0.81.0 and `viam-server` v1.11.2 on macOS arm64.
-Only `darwin/arm64` is enabled; Linux and Intel Macs are not claimed as supported.
+## Run the registry-backed simulation
+1. Create/select an authorized Viam machine in the hackathons organization.
+2. Copy [machine-configs/mujoco.json](machine-configs/mujoco.json) into its saved
+   resource configuration, merging rather than deleting unrelated resources.
+3. Start `viam-server` with that machine's private startup configuration.
+4. Wait for the module and asset downloads and ready resources, normally within
+   a few minutes on the first start.
+5. Open `scene-cam` and set its refresh dropdown to **Live**. Keep it visible in
+   Quick Test or a popped-out panel while sending test commands.
 
-From this checkout:
+The JSON pins module version `0.0.2` and archive package `0.0.1`; it contains no
+credentials or developer checkout paths. The package root is resolved from
+`${packages.archive.simjam-assets}`. The runtime does not need Blender, a Python
+environment, the development checkout or Cartwheel credentials.
+
+The standalone JSON names its world `sim-world`. On the existing submission
+machine, the replay world is **`g1-world`** to preserve a separately configured
+stock `sim-world`; its camera, IMU and test service point to `g1-world`.
+
+Resources:
+- `sim-world` / deployed `g1-world`: replay controls and state.
+- `scene-cam`: 640×480 RGB images.
+- `pelvis-imu`: orientation and angular velocity from the replayed pelvis body.
+- `simjam-test`: reset/run/status, clip selection and rotation testing.
+
+## Run the task
+Send to the **`simjam-test` generic service**:
+
+| Command | Result |
+| --- | --- |
+| `{"command":"reset"}` | Stops playback and returns to the selected clip's start; `{"reset":true}`. |
+| `{"command":"run"}` | Plays the selected clip once; `passed` means valid replay completed. |
+| `{"command":"status"}` | Last run result, including metrics. |
+| `{"command":"list_clips"}` | Available IDs and public numeric metadata. |
+| `{"command":"select_clip","clip":"failed-front-flip"}` | Selects that clip, paused at its first frame. |
+| `{"command":"run","clip":"original"}` | Selects and replays a specific clip. |
+| `{"command":"test_rotation","clip":"failed-front-flip","rotation_axis":"pitch"}` | Plays once; `passed` means the declared rotation criterion was met. |
+
+Prepared clips:
+- `original`: 233 frames, 30 fps, 7.73 s.
+- `failed-front-flip`: 142 frames, 30 fps, 4.70 s.
+
+Ordinary `run` preserves the replay-completion meaning of `passed`, while also
+returning `rotation_verified` and `metrics.rotation`. `test_rotation` gates
+`passed` on the rotation criterion instead. The result's `test_kind` distinguishes
+these cases. A reset, seek or clip change during a test interrupts it.
+
+For a continuous demo, send to the replay **world component**:
+```json
+{"command":"play","loop":true}
+```
+Pause disables looping and holds the pose; stop/reset return to the beginning.
+Seek accepts numeric seconds. Loop boundaries jump without transition blending.
+Newly started modules begin paused.
+
+## Pelvis movement sensor
+`pelvis-imu` implements `rdk:component:movement_sensor`:
+- `GetOrientation`: pelvis world orientation, converted through the SDK to Viam's
+  orientation-vector representation with theta in degrees.
+- `GetAngularVelocity`: pelvis-local X/Y/Z rotation rate in **degrees/second**.
+- `GetReadings`: world quaternion in wxyz order, angular velocity, replay time,
+  coordinate-frame labels and `sample_source: kinematic_replay`.
+- `GetProperties`: advertises only orientation and angular velocity.
+
+GPS, compass, linear acceleration/velocity and hardware accuracy are unsupported,
+not fabricated as zero. These readings come from prescribed MuJoCo replay state,
+not an independent hardware measurement.
+
+## Rotation test definition
+Every run audits **all reference frames reached**, using separate MuJoCo body
+state. Skipping camera or RPC polls cannot skip audit frames.
+
+The default axis is pitch. `rotation_axis` can be roll, pitch or yaw, expressed in
+the **initial pelvis coordinate frame**. The criterion is signed angular excursion
+of at least 330°: a 360° target with a declared 30° tolerance. Roll/pitch also
+require an inverted pose of at least 120° tilt. Yaw turns do not require inversion.
+
+The monitor integrates short quaternion increments, not absolute back-and-forth
+travel or just matching endpoints. Steps of 175° or more make sampling unreliable
+and fail verification. A fixed-axis test may fail a complex multi-axis routine;
+thresholds are not lowered just to force stored clips to pass.
+
+Metrics include net rotation, excursion, maximum/final tilt, sample count,
+sampling validity and final angular speed. `final_upright` is only a posture
+proxy (tilt ≤15°), not foot support or landing stability.
+`landing_validated` and `physics_validated` remain false even when rotation passes.
+Completing a turn and landing safely are deliberately different results.
+
+## Local development and package verification
+Tested tools: Pixi 0.81.0 and Viam server v1.11.2.
 ```sh
 ./setup.sh
-pixi run --locked prepare-assets --source-project /path/to/viam_cartwheel
 pixi run --locked check
 ./build.sh
 pixi run --locked check-package
 pixi run --locked test-package
 ```
 
-`setup.sh` installs the locked Pixi environment without sudo/system changes.
-The source project is needed **only to stage the already-prepared, approved
-trajectories and verified G1 assets**. It is not needed by the packaged executable.
-No Cartwheel account/key, Blender, API calls or new generation jobs are needed
-to run either prepared clip.
+The existing asset bundle can be downloaded with the Viam CLI:
+```sh
+viam packages export --org-id 6d6c7293-bc67-43e4-9c8b-31c76aac27d3 --name simjam-manojit-cartwheel-assets --version 0.0.1 --type archive --destination .local/downloads
+```
+For development, unpack the verified bundle into `.local/assets/`; its root must
+contain `manifest.json`. Alternatively, authorized developers can regenerate the
+same sanitized bundle from the private preprocessing project:
+```sh
+pixi run --locked prepare-assets --source-project /path/to/viam_cartwheel
+```
 
-Local review artifacts:
-- `dist/archive.tar.gz`: module executable, manifest, README and license notices.
-- `dist/simjam-assets-0.0.1.tar.gz`: separate checked asset package with both clips.
-- SHA-256 files alongside the archives.
-- `.local/assets/`: unpacked local asset staging.
-- `.local/verification/`: results and actual camera images from package tests.
+`test-package` relocates the built executable/assets, starts its own temporary
+loopback-only server with isolated VIAM_HOME, exercises both clips, sensor RPCs,
+rotation results, real camera scene changes and looping, and stops only its
+server. It never changes the linked machine. Evidence is in `.local/verification/`.
 
-Reviewers receiving these artifacts can unpack the asset archive into a local
-directory and use it as `asset_root`; private development sources are unnecessary.
-Do not publish `build/`, `.local/`, secrets, raw capture media or generated source
-animation files.
-
-## Start the local review machine
+To leave a separate local review demo at `http://127.0.0.1:8093`:
 ```sh
 pixi run --locked config
 viam-server -config .local/machine.json -disable-mdns -ftdc=false
 ```
+It is unauthenticated but loopback-only. Stop it with Ctrl-C.
 
-The generated config points at this checkout's built executable and staged
-assets, and binds only to `127.0.0.1:8093`. It is local and unauthenticated.
-Use a different `config --port` if necessary. Stop it with Ctrl-C in its terminal.
-Do not replace a currently linked machine's config with this local test config.
+## Assets, privacy and limitations
+Only verified G1 model files/notices and sanitized G1 replay arrays are packaged.
+No raw video, FBX/Blender source, source-human skeleton arrays, private job records,
+signed URLs or credentials are included. Asset and clip hashes are verified.
+The G1 BSD-3-Clause license is retained at `g1/LICENSE` in the asset package.
 
-The three resources are:
-- `sim-world`: owns MuJoCo reference state, assets and playback.
-- `scene-cam`: 640×480 RGB images; set refresh to **Live**.
-- `simjam-test`: generic test service with the commands below.
+The custom whole-body runtime is not the stock mujoco-sim world/arm model. Camera
+viewing is supported; native 3D-scene motion planning and dynamics tracking are not.
+The user authorized distribution of these prepared trajectories and required G1
+assets. No new Cartwheel generation is needed to replay them.
 
-## Run the task
-Send to the `simjam-test` service's DoCommand box:
+Troubleshooting:
+- Missing manifest/checksum error: point `asset_root` at the package root, not `g1/`.
+- Frozen camera: choose Live refresh and send play/run.
+- Unknown clip: use list_clips; clip IDs are not filesystem paths.
+- A rotation failure can be a valid measurement, not a software failure; inspect
+  its axis, excursion and inversion metrics.
+- A passing rotation with `final_upright: false` is not a successful landing.
 
-| Command | Result |
-| --- | --- |
-| `{"command":"reset"}` | Returns to the selected clip's first frame; `{"reset":true}`. |
-| `{"command":"run"}` | Runs the selected clip once and returns `passed`, `summary`, `metrics`. |
-| `{"command":"status"}` | Last run result. |
-| `{"command":"list_clips"}` | Available public clip IDs and numeric metadata. |
-| `{"command":"select_clip","clip":"failed-front-flip"}` | Selects the other clip, paused at its first frame. |
-| `{"command":"run","clip":"original"}` | Selects and runs a specific clip once. |
-
-Clips:
-- `original`: 233 frames, 30 fps, 7.73 s.
-- `failed-front-flip`: 142 frames, 30 fps, 4.70 s.
-
-On startup `original` is selected and paused. A run validates reference arrays
-and completes one pass. Metrics include frame count, duration and recorded
-landmark fit error. Every result declares `physics_validated: false`.
-Reset, selection and seek during an active test must not be reported as success.
-
-For a continuous visual demo, send to **`sim-world`**:
-```json
-{"command":"play","loop":true}
-```
-
-`pause` disables looping and holds the pose. `stop`/`reset` disable it and return
-to the beginning. `seek` accepts numeric `seconds`. Loops jump from final to first
-pose without blending. Keep the camera visible in Quick Test or a popped-out card.
-
-## Assets and privacy
-The asset-preparation tool uses an explicit allowlist. It verifies the G1 files
-against the development project's trusted upstream lock, copies their BSD notice,
-and strips the prepared NPZ files down to qpos/qvel/timestamps and public numeric
-metadata. SHA-256 integrity is checked at runtime.
-
-The bundle does **not** contain source-human skeleton arrays, raw videos,
-FBX/Blender scenes, job records, signed URLs, API keys or the original repository.
-The user authorized sharing the prepared G1 trajectories and required G1 assets.
-The G1 model is from MuJoCo Menagerie at the revision recorded in the asset
-manifest; its BSD-3-Clause text is retained at `g1/LICENSE`.
-
-The camera is the supported viewing path. This custom whole-body runtime is not
-the stock `viam-labs:mujoco-sim` arm/world implementation, and does not provide
-native 3D-scene motion planning or a physics-tracking controller.
-
-## What can go wrong
-- **Missing asset manifest/checksum mismatch:** point `asset_root` at the prepared
-  package root, not its `g1/` subdirectory; do not bypass checksum checks.
-- **Frozen camera:** select Live refresh and send play/run. New modules start paused.
-- **Unknown clip:** use `list_clips`; do not pass filesystem paths as clip names.
-- **Graphics/import error:** this package is tested on Apple Silicon macOS only;
-  report the error rather than treating it as a passed simulation.
-- **Incomplete run:** reset/seek/clip changes interrupt it. Run again after review.
-
-`test-package` starts its own temporary, loopback-only server with isolated
-VIAM_HOME and relocated executable/assets, runs both clips, captures images and
-shuts down only that test server. It does not touch the existing demo or cloud.
-
-## Registry release and official submission
-[`machine-configs/mujoco.json`](machine-configs/mujoco.json) is a **pending-release
-template**, not a currently published configuration. Its organization/package
-placeholder must be replaced only after the reviewed asset upload succeeds.
-Module/package version 0.0.1 is proposed, not claimed as released.
-
-See [RELEASE.md](RELEASE.md) for the approval-gated upload/publish/push/deploy steps.
-No registry writes or Git pushes are performed by setup, build or tests.
-
-## License
-Source code is Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-Model assets retain their own BSD-3-Clause license. Collected dependency license
-notices accompany the module archive. Confirm the notices and distribution
-permissions during release review.
+## Release
+Module source is Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Dependency
+notices are included in the module archive; G1 assets retain BSD-3-Clause.
+See [RELEASE.md](RELEASE.md) for versioned upload and deployment steps. Build/test
+commands do not upload, push code, create keys or alter a live machine.

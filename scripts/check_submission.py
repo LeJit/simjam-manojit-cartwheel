@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image
 from viam.components.camera import Camera
 from viam.components.generic import Generic
+from viam.components.movement_sensor import MovementSensor
 from viam.robot.client import RobotClient
 from viam.rpc.dial import DialOptions
 from viam.services.generic import Generic as GenericService
@@ -74,6 +75,7 @@ async def verify(address: str, evidence: Path) -> dict[str, Any]:
                 world = Generic.from_robot(client, "sim-world")
                 camera = Camera.from_robot(client, "scene-cam")
                 test = GenericService.from_robot(client, "simjam-test")
+                imu = MovementSensor.from_robot(client, "pelvis-imu")
                 await world.do_command({"command": "status"}, timeout=3)
                 break
             except Exception:
@@ -94,6 +96,26 @@ async def verify(address: str, evidence: Path) -> dict[str, Any]:
         results = {}
         for name, frames in (("original", 233), ("failed-front-flip", 142)):
             await test.do_command({"command": "select_clip", "clip": name}, timeout=10)
+            properties = await imu.get_properties(timeout=5)
+            assert (
+                properties.orientation_supported
+                and properties.angular_velocity_supported
+            )
+            orientation = await imu.get_orientation(timeout=10)
+            angular = await imu.get_angular_velocity(timeout=5)
+            assert np.isfinite(
+                [
+                    orientation.o_x,
+                    orientation.o_y,
+                    orientation.o_z,
+                    orientation.theta,
+                    angular.x,
+                    angular.y,
+                    angular.z,
+                ]
+            ).all()
+            readings = await imu.get_readings(timeout=5)
+            assert readings["physics_validated"] is False
             images, _ = await camera.get_images(
                 filter_source_names=["color"], timeout=20
             )
@@ -125,6 +147,21 @@ async def verify(address: str, evidence: Path) -> dict[str, Any]:
                 "state"
             ] == "completed"
             results[name] = result
+            rotation_result = await test.do_command(
+                {"command": "test_rotation", "clip": name, "rotation_axis": "pitch"},
+                timeout=30,
+            )
+            rotation_metrics = rotation_result["metrics"]
+            assert isinstance(rotation_metrics, Mapping)
+            rotation = rotation_metrics["rotation"]
+            assert isinstance(rotation, Mapping)
+            assert rotation["sample_count"] == frames
+            assert (
+                rotation["physics_validated"] is False
+                and rotation["landing_validated"] is False
+            )
+            assert rotation_result["passed"] == rotation["passed"]
+            results[name] = {**result, "rotation_test": rotation_result}
         await world.do_command({"command": "play", "loop": True}, timeout=5)
         await asyncio.sleep(5)
         looped = await world.do_command({"command": "status"}, timeout=5)

@@ -18,6 +18,12 @@ def resources(executable: Path, assets: Path) -> dict[str, Any]:
         ],
         "components": [
             {
+                "name": "pelvis-imu",
+                "api": "rdk:component:movement_sensor",
+                "model": FAMILY + ":imu",
+                "attributes": {"world": "sim-world"},
+            },
+            {
                 "name": "sim-world",
                 "api": "rdk:component:generic",
                 "model": FAMILY + ":world",
