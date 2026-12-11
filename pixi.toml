@@ -1,0 +1,32 @@
+[workspace]
+name = "simjam-manojit-cartwheel"
+version = "0.0.1"
+channels = ["conda-forge"]
+platforms = ["osx-arm64"]
+
+[tasks]
+test = "python -m pytest -q"
+lint = "ruff check src scripts tests"
+format-check = "ruff format --check src scripts tests"
+typecheck = "ty check"
+check = { depends-on = ["lint", "format-check", "typecheck", "test"] }
+build = "python -m scripts.build_module"
+check-package = "python -m scripts.check_package"
+test-package = "python -m scripts.check_submission"
+prepare-assets = "python -m scripts.prepare_assets"
+config = "python -m scripts.local_config"
+
+[dependencies]
+python = "3.11.*"
+numpy = "==2.4.6"
+mujoco = "==3.16.0"
+pillow = "==13.0.0"
+pytest = "==9.2.0"
+ruff = "==0.17.7"
+ty = "==1.4.0"
+jsonschema = ">=4,<5"
+pyinstaller = "==6.22.3"
+
+[pypi-dependencies]
+viam-sdk = "==0.86.0"
+mujoco-stubs = "==3.16.0.1"

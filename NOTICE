@@ -1,0 +1,14 @@
+Sim Jam: Cartwheel to Unitree G1 replay
+Copyright 2026 Manojit Nandi
+
+Based on the Apache-2.0 viam-devrel/simjam-module-template.
+This submission replays prepared motion captured/authored with Cartwheel.
+Kinematic reference playback is not validated physical robot execution.
+
+G1 description and meshes are distributed separately with their BSD-3-Clause
+license in the asset archive (g1/LICENSE).
+
+The packaged executable uses Python, MuJoCo, NumPy, Pillow, PyOpenGL and the
+Viam Python SDK, plus their dependencies. Collected installed license notices
+and distribution versions are included under licenses/ in the module archive.
+Review those notices and asset permissions before a public release.

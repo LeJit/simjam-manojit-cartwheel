@@ -35,3 +35,10 @@ dist/
 *.env
 .env*
 viam.json
+.pixi/
+.local/
+.pytest_cache/
+*.npz
+*.blend
+*.blend1
+*.tar.gz
