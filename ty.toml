@@ -1,0 +1,7 @@
+[environment]
+python = ".pixi/envs/default"
+python-version = "3.11"
+root = ["src", "."]
+
+[src]
+include = ["src", "scripts", "tests"]

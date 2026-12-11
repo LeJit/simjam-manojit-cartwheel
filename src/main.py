@@ -1,8 +1,6 @@
 import asyncio
 
-from viam.module.module import Module
-
-from models.simjam_test import SimJamTest  # noqa: F401
+from models.simjam_test import main
 
 if __name__ == "__main__":
-    asyncio.run(Module.run_from_registry())
+    asyncio.run(main())

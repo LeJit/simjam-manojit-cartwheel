@@ -2,30 +2,43 @@
   "modules": [
     {
       "type": "registry",
-      "name": "viam-labs_mujoco-sim",
-      "module_id": "viam-labs:mujoco-sim",
-      "version": "latest"
-    },
+      "name": "cartwheel",
+      "module_id": "hackathons:simjam-manojit-cartwheel",
+      "version": "0.0.1"
+    }
+  ],
+  "packages": [
     {
-      "type": "registry",
-      "name": "hackathons_simjam-template",
-      "module_id": "hackathons:simjam-template",
-      "version": "latest"
+      "name": "simjam-assets",
+      "package": "REPLACE_WITH_ORG_ID/simjam-manojit-cartwheel-assets",
+      "type": "archive",
+      "version": "0.0.1"
     }
   ],
   "components": [
     {
       "name": "sim-world",
       "api": "rdk:component:generic",
-      "model": "viam-labs:mujoco-sim:world",
-      "attributes": {}
+      "model": "hackathons:simjam-manojit-cartwheel:world",
+      "attributes": {
+        "asset_root": "${packages.archive.simjam-assets}",
+        "clip": "original"
+      }
+    },
+    {
+      "name": "scene-cam",
+      "api": "rdk:component:camera",
+      "model": "hackathons:simjam-manojit-cartwheel:camera",
+      "attributes": {
+        "world": "sim-world"
+      }
     }
   ],
   "services": [
     {
       "name": "simjam-test",
       "api": "rdk:service:generic",
-      "model": "hackathons:simjam-template:simjam-test",
+      "model": "hackathons:simjam-manojit-cartwheel:simjam-test",
       "attributes": {
         "world": "sim-world"
       }
